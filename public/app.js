@@ -355,12 +355,13 @@ function analyse(data,shows,eps,total,days,best){
  }
  let longest=dur.sort((a,b)=>b[1]-a[1])[0],gs=ranked(genres).slice(0,5)
  minutesTotal=total
+ episodeHeadline=(longest?longest[0]:eps[0]).e
  const count=(v,n)=>num(v)+' '+n+(Math.round(v)===1?'':'s')
  scenes=[['Your listening time','', 'You listened for '+(total<1?'under one minute':count(total,'minute'))+' across '+count(eps.length,'episode')+'<br>'+(total>=1440?'That’s '+(total/1440).toFixed(1)+' days of nonstop listening if you skip sleep!':eps.length>=20?'That’s a lot of episodes!':'Look at you making time for yourself!'),1]]
  compute(data,shows,eps,total)
  storyCards()
  if(gs.length)scenes.push([gs.length===5?'Your top five genres':'Your top genres','',gs.map(([g],i)=>`<div class="ribbon genre"><i>0${i+1}</i><b>${safeText(sceneTitle(g,36))}</b></div>`).join(''),5,null,true])
- scenes.push(longest?[dur.length===eps.length?'Longest episode':'Longest matched episode',safeText(sceneTitle(longest[0].e,180)),safeText(sceneTitle(longest[0].s))+'<br>'+duration(longest[1]/60000)+' long! Hope you packed snacks',3]:['Most time with one episode',safeText(sceneTitle(eps[0].e,180)),duration(eps[0].v)+' of listening! A little obsessed?',3],
+ scenes.push(longest?[dur.length===eps.length?'Longest episode':'Longest matched episode','',safeText(sceneTitle(longest[0].s))+'<br>'+duration(longest[1]/60000)+' long! Hope you packed snacks',3]:['Most time with one episode','',duration(eps[0].v)+' of listening! A little obsessed?',3],
  ['Longest streak',count(best,'day'),duration(total/days.length)+' per active day! Now that’s a habit',1])
  const saved=new Map()
  for(const r of [...rows,...extras]){
@@ -591,12 +592,41 @@ function dayClock(data){
   zone.value=clockMode
   zone.onchange=()=>{clockMode=zone.value;panel.remove();dayClock(data);view.querySelector('.hourHeader select').focus({preventScroll:true})}
  }
- const bars=panel.querySelectorAll('button')
+ const graph=panel.querySelector('.hourBars')
+ const bars=graph.querySelectorAll('button')
+ let selected=peak
+ const controls=document.createElement('div')
+ controls.className='hourControls'
+ controls.innerHTML='<button aria-label="Previous hour">'+icon('M15 5l-7 7 7 7')+'</button><button aria-label="Next hour">'+icon('M9 5l7 7-7 7')+'</button>'
+ graph.after(controls)
+ controls.firstChild.after(panel.querySelector('.hourRead'))
+ controls.firstChild.onclick=()=>choose((selected+23)%24)
+ controls.lastChild.onclick=()=>choose((selected+1)%24)
+ graph.onpointerdown=e=>{
+  if(!e.isPrimary||e.button!==0)return
+  graph.setPointerCapture(e.pointerId)
+  scrub(e)
+ }
+ function scrub(e){
+  if(!graph.hasPointerCapture(e.pointerId))return
+  const box=graph.getBoundingClientRect()
+  choose(Math.max(0,Math.min(23,Math.floor((e.clientX-box.left)*24/box.width))))
+ }
+ graph.onpointermove=scrub
  function choose(h){
+  selected=h
   bars.forEach((b,i)=>b.setAttribute('aria-pressed',h===i))
   panel.querySelector('.hourRead').innerHTML=(h===peak?'Peak hour':'Selected hour')+' <b>'+read(h)+'</b> <small>Estimated listening time</small>'
  }
- bars.forEach((bar,h)=>{bar.onfocus=bar.onclick=bar.onpointerenter=()=>choose(h)})
+ bars.forEach((bar,h)=>{
+  bar.onfocus=bar.onclick=()=>choose(h)
+  bar.onpointerenter=e=>{if(e.pointerType==='mouse')choose(h)}
+  bar.onkeydown=e=>{
+   if(!['ArrowLeft','ArrowRight'].includes(e.key))return
+   e.preventDefault()
+   bars[(h+(e.key==='ArrowLeft'?23:1))%24].focus()
+  }
+ })
  choose(peak)
 }
 
@@ -633,14 +663,17 @@ Array.from(nav.children).forEach((b,i)=>{
  b.classList.toggle('active',i===page)
  b.setAttribute('aria-current',i===page?'page':'false')
 })
-let data=rows.filter(r=>!+year.value||r.d.getFullYear()==year.value)
+let data=qualifying(rows.filter(r=>!+year.value||r.d.getFullYear()==year.value))
+document.querySelector('.library')?.remove()
+if(!data.length){
+ lengths=[];scenes=[];chapters=[]
+ view.innerHTML='<article><h2>No episodes over three minutes</h2><p>Try another year or import a different Account Data file</p><button class=launch onclick="modal.showModal()">Import data</button></article>'
+ return
+}
 if(!page){
  const {days,best}=activity(data)
  analyse(data,group(data,false),group(data,true),sumOf(data),days,best)
 }
-data=qualifying(data)
-document.querySelector('.library')?.remove()
-if(!data.length){view.innerHTML='<article><h2>No episodes over three minutes</h2><p>Try another year or import a different Account Data file</p><button class=launch onclick="go(0);showSlide(0)">Replay Wrapped</button></article>';return}
 let controls='' 
 if(page===2){
  const filtered=filterPanel(data)
@@ -665,7 +698,7 @@ view.innerHTML=`<section class=hero><div class=sleeves aria-hidden=true>${shows.
 stats([[num(shows.length),'Shows listened to','#86efd0',mic],[num(eps.length),'Episodes played','#baa0ff',play],[best+(best===1?' day':' days'),'Longest streak','#ffab7f',fire]])+
 `<div class=grid><article><div class=flex><h2>Listening activity</h2><select aria-label="Activity metric" onchange="unit=this.selectedIndex;render()"><option>Minutes</option><option ${unit?'selected':''}>Plays</option></select></div>${chart(data,'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' '),d=>d.getMonth())}${!+year.value?' <small>Months combined across years</small>':''}</article><article><div class=flex><h2>Top shows</h2><button class=link onclick="go(1)">View all →</button></div>${list(shows.slice(0,4))}</article></div>`
 }
-year.onchange=()=>{if(page>=1){render();return}go(0);if(!sampleMode||!document.body.classList.contains('landing'))showSlide(0)}
+year.onchange=()=>render()
 upload.onclick=()=>modal.showModal()
 demo.onclick=()=>demo.textContent==='Demo data'?modal.showModal():sample()
 function normalizePlay(r){
@@ -733,12 +766,13 @@ systemMotion.onchange=e=>{
  if(document.body.classList.contains('screening'))cut(slide)
 }
 let gemId=0
-let minutesTotal=0,scenes=[],slide=0,periods=[]
+let episodeHeadline='',minutesTotal=0,scenes=[],slide=0,periods=[]
 let elapsed=0,playing=false,lastFrame=0,frameId=0,swipeStart=null
 const stage=document.createElement('section')
 stage.id='movie'
 stage.innerHTML=`<canvas></canvas><div id="shot" aria-live="polite"></div>
-<div class="movieTop"><div id="segments"></div></div>
+<div class="movieTop"><div id="segments"></div><button id="exitStory" onclick="finish()">Dashboard ${icon('M5 12h14m-6-6 6 6-6 6')}</button></div>
+<dialog id="episodeTitle" aria-labelledby="titleLabel"><div class="flex"><h2 id="titleLabel">Episode title</h2><button aria-label="Close" onclick="this.closest('dialog').close()">✕</button></div><p></p></dialog>
 <button id="prev" aria-label="Previous scene" onclick="seek(-1)">${icon('M15 4l-8 8 8 8')}</button>
 <button id="next" aria-label="Next scene" onclick="seek(1)">${icon('M9 4l8 8-8 8')}</button>`
 document.body.append(stage)
@@ -758,6 +792,7 @@ function syncPlay(){
 }
 function toggle(){if(reduced())return;playing=!playing;syncPlay()}
 function showSlide(i=0){
+ if(!lengths.length){document.body.classList.remove('landing');finish();return}
  document.body.classList.remove('landing');document.body.classList.add('screening');scrollTo(0,0)
  document.querySelector('main').inert=document.querySelector('header').inert=true
  el('segments').innerHTML=lengths.map((_,j)=>`<button aria-label="${chapters[j]}" onclick="cut(${j})"><i></i></button>`).join('')
@@ -819,6 +854,26 @@ function cut(i){
  fitText()
 }
 function fitText(){
+ if(shot.classList.contains('s3')&&shot.querySelector('.headline')){
+  const limit=innerHeight<480?44:innerWidth<540?58:96
+  const short=sceneTitle(episodeHeadline,limit)
+  const title=short===episodeHeadline?short:short.replace(/\s+\S{1,12}…$/u,'…')
+  const h=shot.querySelector('.headline')
+  h.textContent=title.replace(/\.+$/,'')
+  let more=shot.querySelector('.fullTitle')
+  if(title===episodeHeadline)more?.remove()
+  else if(!more){
+   more=document.createElement('button')
+   more.className='fullTitle'
+   more.textContent='View full title'
+   more.onclick=()=>{
+    const dialog=el('episodeTitle')
+    dialog.querySelector('p').textContent=episodeHeadline
+    dialog.showModal()
+   }
+   h.after(more)
+  }
+ }
  const h=shot.querySelector('.headline,.poster')
  if(h){
   let lo=8,hi=Math.min(innerWidth*.23,innerHeight*.22)
@@ -836,7 +891,7 @@ function fitText(){
  for(const label of shot.querySelectorAll('.runner b')){
   label.style.fontSize=''
   let sz=parseFloat(getComputedStyle(label).fontSize)
-  while(sz>9&&(label.parentElement.offsetHeight>label.closest('.runner').clientHeight-4||label.scrollHeight>label.clientHeight+1))label.style.fontSize=(sz-=.5)+'px'
+  while(sz>12&&(label.parentElement.offsetHeight>label.closest('.runner').clientHeight-4||label.scrollHeight>label.clientHeight+1))label.style.fontSize=(sz-=.5)+'px'
  }
 }
 window.addEventListener('resize',fitText)
@@ -849,13 +904,14 @@ function finish(){
  go(0)
 }
 document.addEventListener('keydown',e=>{
- if(!document.body.classList.contains('screening')||modal.open)return
+ if(!document.body.classList.contains('screening')||modal.open||el('episodeTitle').open)return
  if(e.key==='ArrowRight')seek(1)
  if(e.key==='ArrowLeft')seek(-1)
  if(e.key==='Escape')finish()
  if(e.code==='Space'&&e.target.tagName!=='BUTTON'){e.preventDefault();toggle()}
 })
 stage.addEventListener('touchstart',e=>{
+ if(el('episodeTitle').open||e.target.closest('button')){swipeStart=null;return}
  const t=e.touches[0]
  swipeStart=e.touches.length===1?{x:t.clientX,y:t.clientY,id:t.identifier}:null
 },{passive:true})
